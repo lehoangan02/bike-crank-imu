@@ -9,21 +9,59 @@ import digitalio
 # The board's VCC pin is switched by a MOSFET on P0_13. High = VCC on.
 vcc = digitalio.DigitalInOut(board.VCC_OFF)
 vcc.switch_to_output(value=True)
-time.sleep(0.2)
+time.sleep(0.5)
 
 led = digitalio.DigitalInOut(board.LED)
 led.switch_to_output(value=False)
 
 import busio
-import adafruit_mpu6050
+import struct
 from adafruit_ble import BLERadio
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
 from adafruit_ble.services.nordic import UARTService
 
-i2c = busio.I2C(board.SCL, board.SDA)
-mpu = adafruit_mpu6050.MPU6050(i2c)
-mpu.gyro_range = adafruit_mpu6050.GyroRange.RANGE_2000_DPS
-print("MPU6050 found, VCC control =", vcc.value)
+# Talk to the sensor directly. Works for MPU6050 (ID 0x68) and the
+# MPU6500 clones often sold as MPU6050 (ID 0x70); the gyro registers match.
+ADDR = 0x68
+i2c = busio.I2C(board.SCL, board.SDA, frequency=100000)
+while not i2c.try_lock():
+    pass
+
+
+def wreg(reg, val):
+    for _ in range(5):
+        try:
+            i2c.writeto(ADDR, bytes([reg, val]))
+            return
+        except OSError:
+            time.sleep(0.05)
+    raise OSError("IMU not answering at 0x68")
+
+
+def rreg(reg, n):
+    buf = bytearray(n)
+    i2c.writeto_then_readfrom(ADDR, bytes([reg]), buf)
+    return buf
+
+
+wreg(0x6B, 0x80)  # reset
+time.sleep(0.1)
+wreg(0x6B, 0x01)  # wake, PLL clock
+time.sleep(0.05)
+wreg(0x1A, 0x03)  # low-pass filter ~41 Hz
+wreg(0x1B, 0x18)  # gyro range +-2000 dps
+GYRO_SCALE = math.radians(1 / 16.4)  # LSB -> rad/s
+
+
+class Gyro:
+    @property
+    def gyro(self):
+        x, y, z = struct.unpack(">hhh", rreg(0x43, 6))
+        return (x * GYRO_SCALE, y * GYRO_SCALE, z * GYRO_SCALE)
+
+
+mpu = Gyro()
+print("IMU found, ID = 0x%02x, VCC control = %s" % (rreg(0x75, 1)[0], vcc.value))
 
 print("Calibrating, keep still...")
 bias = [0.0, 0.0, 0.0]
