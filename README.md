@@ -34,14 +34,14 @@ Leave XCL, XDA, AD0 and INT unconnected.
 
 ## Testing app
 
-`app/index.html` is a small Mac-style testing app. It connects straight to the board over **USB** (Web Serial) or **Bluetooth** (Web Bluetooth), and shows live cadence, revolutions, average/max, a chart, a log, and simple checks. It can export the data as CSV. A demo signal lets you try it without the board.
-
-Serve it locally and open it in **Chrome** (Safari has no USB/Bluetooth access):
+`crank_tester.py` is a native Mac-style desktop app (PySide6). It connects to the board over **USB** or **Bluetooth** and shows live cadence, revolutions, average/max, a chart, a log, and simple checks. It can export the data as CSV. A demo signal lets you try it without the board.
 
 ```bash
-python3 -m http.server 8765 --bind 127.0.0.1 --directory app
+pip install PySide6-Essentials pyserial bleak
 ```
 
-Then open http://localhost:8765. Close Thonny or any other serial monitor first, because only one program can use the USB port at a time.
+Double-click **Crank Tester.command**, or run `python3 crank_tester.py` from the Terminal app. macOS only allows Bluetooth for apps started from Terminal, so don't start it from an editor's built-in terminal. Close Thonny first, because only one program can use the USB port at a time.
 
-Shortcuts: ⌥U USB · ⌥B Bluetooth · ⌥D demo · ⌥X disconnect · ⌥R reset · ⌥E export · ⌘1/⌘2 Live/Log.
+Shortcuts (Device and View menus): ⌘U USB · ⌘B Bluetooth · ⌘D demo · ⌘. disconnect · ⌘R reset · ⌘E export · ⌘1/⌘2 Live/Log.
+
+With Anaconda, the app sets `QT_PLUGIN_PATH` itself, because Anaconda's `qt.conf` otherwise hides PySide6's macOS plugin.
