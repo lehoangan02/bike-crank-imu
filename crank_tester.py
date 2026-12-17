@@ -292,7 +292,7 @@ class Chart(QWidget):
     def __init__(self, win, C):
         super().__init__()
         self.win, self.C, self.span = win, C, 60
-        self.setMinimumHeight(220)
+        self.setMinimumHeight(160)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def paintEvent(self, _):
@@ -371,7 +371,7 @@ class Main(QMainWindow):
 
         self.setWindowTitle("Crank Tester")
         self.resize(1180, 760)
-        self.setMinimumSize(860, 560)
+        self.setMinimumSize(720, 600)
         # Normal macOS title bar: native dragging, resizing and full screen.
         # (Extending content under the title bar broke dragging and resizing.)
 
@@ -585,17 +585,15 @@ class Main(QMainWindow):
         v.setSpacing(0)
         g = QGridLayout()
         g.setSpacing(12)
-        c, self.v_rpm = self._card("Cadence", "RPM", True)
-        g.addWidget(c, 0, 0)
-        c, self.v_revs = self._card("Revolutions", None)
-        g.addWidget(c, 0, 1)
-        c, self.v_avg = self._card("Average", "RPM")
-        g.addWidget(c, 0, 2)
-        c, self.v_max = self._card("Max", "RPM")
-        g.addWidget(c, 0, 3)
-        g.setColumnStretch(0, 14)
-        for i in (1, 2, 3):
-            g.setColumnStretch(i, 10)
+        c1, self.v_rpm = self._card("Cadence", "RPM", True)
+        c2, self.v_revs = self._card("Revolutions", None)
+        c3, self.v_avg = self._card("Average", "RPM")
+        c4, self.v_max = self._card("Max", "RPM")
+        c1.setMinimumWidth(150)
+        for c in (c2, c3, c4):
+            c.setMinimumWidth(120)
+        self.stat_cards, self.stats_grid, self.stats_cols = [c1, c2, c3, c4], g, 0
+        self._layout_stats(4)
         v.addLayout(g)
         v.addSpacing(24)
         st = QLabel("Cadence over time")
@@ -633,6 +631,29 @@ class Main(QMainWindow):
         cv.addWidget(self.chart, 1)
         v.addWidget(card, 1)
         return w
+
+    def _layout_stats(self, cols):
+        """Four cards in a row when there is room, otherwise a 2 x 2 grid."""
+        if cols == self.stats_cols:
+            return
+        g = self.stats_grid
+        for c in self.stat_cards:
+            g.removeWidget(c)
+        for i in range(4):
+            g.setColumnStretch(i, 0)
+        for i, c in enumerate(self.stat_cards):
+            g.addWidget(c, i // cols, i % cols)
+        for i in range(cols):
+            g.setColumnStretch(i, 14 if (cols == 4 and i == 0) else 10)
+        self.stats_cols = cols
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w = self.width()
+        # Narrow windows: hide the inspector first, then stack the stat cards.
+        self.inspector.setVisible(w >= 1060)
+        content = w - 232 - (272 if self.inspector.isVisible() else 0)
+        self._layout_stats(4 if content >= 640 else 2)
 
     def _set_span(self, secs, btn):
         for b in self.seg_btns:
