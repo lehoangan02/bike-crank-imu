@@ -40,7 +40,7 @@ Leave XCL, XDA, AD0 and INT unconnected.
 pip install PySide6-Essentials pyserial bleak
 ```
 
-Double-click **Crank Tester.command**, or run `python3 crank_tester.py` from the Terminal app. macOS only allows Bluetooth for apps started from Terminal, so don't start it from an editor's built-in terminal. Close Thonny first, because only one program can use the USB port at a time.
+Double-click **Crank Tester.command**. The first time, it sets up its own Python environment in `.venv` (Homebrew Python), so it doesn't depend on Anaconda. You can also run `.venv/bin/python crank_tester.py` from the Terminal app. macOS only allows Bluetooth for apps started from Terminal, so don't start it from an editor's built-in terminal. Close Thonny first, because only one program can use the USB port at a time.
 
 Shortcuts (Device and View menus): ⌘U USB · ⌘B Bluetooth · ⌘D demo · ⌘. disconnect · ⌘R reset · ⌘E export · ⌘1/⌘2 Live/Log.
 
