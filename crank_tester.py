@@ -372,16 +372,11 @@ class Main(QMainWindow):
         self.setWindowTitle("Crank Tester")
         self.resize(1180, 760)
         self.setMinimumSize(860, 560)
-        if hasattr(Qt.WindowType, "ExpandedClientAreaHint"):
-            # Full-height sidebar: content runs under the title bar and the
-            # traffic lights sit inside the sidebar, as in Big Sur.
-            self.setWindowFlag(Qt.WindowType.ExpandedClientAreaHint, True)
-            self.setWindowFlag(Qt.WindowType.NoTitleBarBackgroundHint, True)
-            self.setAttribute(Qt.WA_LayoutOnEntireRect, True)
+        # Normal macOS title bar: native dragging, resizing and full screen.
+        # (Extending content under the title bar broke dragging and resizing.)
 
         root = QWidget()
         root.setObjectName("root")
-        root.setAttribute(Qt.WA_LayoutOnEntireRect, True)
         self.setCentralWidget(root)
         h = QHBoxLayout(root)
         h.setContentsMargins(0, 0, 0, 0)
@@ -431,7 +426,7 @@ class Main(QMainWindow):
         sb.setObjectName("sidebar")
         sb.setFixedWidth(232)
         v = QVBoxLayout(sb)
-        v.setContentsMargins(10, 52, 10, 14)
+        v.setContentsMargins(10, 16, 10, 14)
         v.setSpacing(1)
 
         def head(t):
