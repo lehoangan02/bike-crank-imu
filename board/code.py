@@ -5,6 +5,7 @@ import time
 import math
 import board
 import digitalio
+import supervisor
 
 # The board's VCC pin is switched by a MOSFET on P0_13. High = VCC on.
 vcc = digitalio.DigitalInOut(board.VCC_OFF)
@@ -41,15 +42,30 @@ def wreg(reg, val):
 
 def rreg(reg, n):
     buf = bytearray(n)
-    i2c.writeto_then_readfrom(ADDR, bytes([reg]), buf)
-    return buf
+    for _ in range(3):
+        try:
+            i2c.writeto_then_readfrom(ADDR, bytes([reg]), buf)
+            return buf
+        except OSError:
+            time.sleep(0.005)
+    raise OSError("IMU read failed")
 
 
-# No soft reset (0x6B=0x80): some clone chips stop answering after it.
-wreg(0x6B, 0x01)  # wake, PLL clock
-time.sleep(0.05)
-wreg(0x1A, 0x03)  # low-pass filter ~41 Hz
-wreg(0x1B, 0x18)  # gyro range +-2000 dps
+def setup_imu():
+    # No soft reset (0x6B=0x80): some clone chips stop answering after it.
+    wreg(0x6B, 0x01)  # wake, PLL clock
+    time.sleep(0.05)
+    wreg(0x1A, 0x03)  # low-pass filter ~41 Hz
+    wreg(0x1B, 0x18)  # gyro range +-2000 dps
+
+
+try:
+    setup_imu()
+except OSError as e:
+    # Sensor not answering at start: wait, then start over (VCC stays on).
+    print("Error:", e, "- restarting in 2 s")
+    time.sleep(2)
+    supervisor.reload()
 GYRO_SCALE = math.radians(1 / 16.4)  # LSB -> rad/s
 
 
@@ -61,17 +77,21 @@ class Gyro:
 
 
 mpu = Gyro()
-print("IMU found, ID = 0x%02x, VCC control = %s" % (rreg(0x75, 1)[0], vcc.value))
-
-print("Calibrating, keep still...")
-bias = [0.0, 0.0, 0.0]
-N = 200
-for _ in range(N):
-    g = mpu.gyro
-    for i in range(3):
-        bias[i] += g[i] / N
-    time.sleep(0.005)
-print("Done.")
+try:
+    print("IMU found, ID = 0x%02x, VCC control = %s" % (rreg(0x75, 1)[0], vcc.value))
+    print("Calibrating, keep still...")
+    bias = [0.0, 0.0, 0.0]
+    N = 200
+    for _ in range(N):
+        g = mpu.gyro
+        for i in range(3):
+            bias[i] += g[i] / N
+        time.sleep(0.005)
+    print("Done.")
+except OSError as e:
+    print("Error:", e, "- restarting in 2 s")
+    time.sleep(2)
+    supervisor.reload()
 
 ble = BLERadio()
 ble.name = "CrankIMU"
@@ -84,13 +104,31 @@ revs = 0
 rpm = 0.0
 last = time.monotonic()
 last_out = last
+fails = 0  # sensor reads failed in a row
 
 while True:
     now = time.monotonic()
     dt = now - last
     last = now
 
-    gx, gy, gz = mpu.gyro  # rad/s
+    # A loose wire or a bump can make one read fail. Skip it instead of
+    # crashing; if the sensor stays silent, wake it again, then restart.
+    try:
+        gx, gy, gz = mpu.gyro  # rad/s
+        fails = 0
+    except OSError:
+        fails += 1
+        if fails == 20:
+            print("Sensor not answering, waking it again")
+            try:
+                setup_imu()
+            except OSError:
+                pass
+        elif fails >= 200:
+            print("Sensor lost, restarting")
+            supervisor.reload()
+        time.sleep(0.01)
+        continue
     w = math.sqrt((gx - bias[0]) ** 2 + (gy - bias[1]) ** 2 + (gz - bias[2]) ** 2)
     dps = math.degrees(w)
     if dps < 15:  # ignore noise and small wobbles
