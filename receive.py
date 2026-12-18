@@ -26,11 +26,13 @@ async def main():
         buf += data.decode(errors="ignore")
         while "\n" in buf:
             line, buf = buf.split("\n", 1)
+            line = line.strip()
             try:
-                rpm, revs = line.strip().split(",")
+                rpm, revs = line.split(",")
                 print(f"Cadence {float(rpm):6.1f} RPM   revs {revs}")
             except ValueError:
-                pass
+                if line:
+                    print(line)  # status lines, e.g. "status: sensor has no power ..."
 
     async with BleakClient(dev) as client:
         print("Connected to", dev.name or dev.address)
