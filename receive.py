@@ -28,9 +28,11 @@ async def main():
             line, buf = buf.split("\n", 1)
             line = line.strip()
             try:
-                rpm, revs = line.split(",")
-                print(f"Cadence {float(rpm):6.1f} RPM   revs {revs}")
-            except ValueError:
+                parts = line.split(",")
+                rpm, revs = float(parts[0]), int(parts[1])
+                phase = f"   phase {float(parts[2]):5.1f}°" if len(parts) > 2 else ""
+                print(f"Cadence {rpm:6.1f} RPM   revs {revs}{phase}")
+            except (ValueError, IndexError):
                 if line:
                     print(line)  # status lines, e.g. "status: sensor has no power ..."
 
