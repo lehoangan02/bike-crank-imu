@@ -42,6 +42,8 @@ pip install PySide6-Essentials pyserial bleak
 
 Double-click **Crank Tester.command**. The first time, it sets up its own Python environment in `.venv` (Homebrew Python), so it doesn't depend on Anaconda. You can also run `.venv/bin/python crank_tester.py` from the Terminal app. macOS only allows Bluetooth for apps started from Terminal, so don't start it from an editor's built-in terminal. Close Thonny first, because only one program can use the USB port at a time.
 
-Shortcuts (Device and View menus): ⌘U USB · ⌘B Bluetooth · ⌘D demo · ⌘. disconnect · ⌘R reset · ⌘E export · ⌘1/⌘2 Live/Log.
+Shortcuts: ⌘U USB · ⌘B Bluetooth · ⌘D demo · ⌘. disconnect · ⌘K calibrate · ⌘R reset session · ⇧⌘E export CSV · ⌘1/⌘2 Live/Log · ⌥⌘I inspector · ⌥⌘R raw stream panel · ⌥⌘L Debug Console · ⌘, Settings · F1 or ⌘? guide.
+
+Every command is in the menu bar, and **Help ▸ Crank Tester Guide** lists them all with what they do. The app logs to the Debug Console and to `~/Library/Logs/Crank Tester/app.log` (Help ▸ Reveal Logs in Finder).
 
 With Anaconda, the app sets `QT_PLUGIN_PATH` itself, because Anaconda's `qt.conf` otherwise hides PySide6's macOS plugin.
