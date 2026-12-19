@@ -20,12 +20,16 @@
 #   cal ?       report what is calibrated
 #   cal clear   forget the calibration
 # Calibration is kept in the board's flash (survives power off).
+# Sleep: after 60 s without pedalling the sensor goes into its low-power wake-on-motion
+# mode (accelerometer only) and the board light-sleeps. Turning the crank wakes it:
+# instantly through the MPU's INT pin wired to 022, or within 2 s without that wire.
 # LED: toggles once per crank revolution; blinks fast while the sensor is missing.
 import math
 import struct
 import sys
 import time
 
+import alarm
 import bitbangio
 import board
 import digitalio
@@ -53,6 +57,8 @@ GYRO_IDS = {0x68: "MPU6050", 0x69: "MPU6050", 0x70: "MPU6500", 0x71: "MPU9250",
             0x72: "MPU6500", 0x73: "MPU9255", 0x74: "MPU6515", 0x98: "ICM20689"}
 GYRO_SCALE = 1 / 16.4  # LSB -> degrees/s at +-2000 dps
 ACC_SCALE = 1 / 4096  # LSB -> g at +-8 g
+INT_PIN = board.P0_22  # MPU INT -> nRF 022
+IDLE_SLEEP = 60  # seconds without pedalling before sleeping
 
 # ---------- Bluetooth: up first, always ----------
 ble = BLERadio()
@@ -133,10 +139,18 @@ class Sensor:
                 time.sleep(0.005)
         raise OSError("read failed")
 
+    def mpu6050(self):
+        return self.who in (0x68, 0x69)
+
     def setup(self):
         # No soft reset (0x6B=0x80): some clone chips stop answering after it.
-        self.write(0x6B, 0x01)  # wake, PLL clock
+        self.write(0x6B, 0x01)  # wake, PLL clock (also ends low-power cycle mode)
         time.sleep(0.05)
+        self.write(0x38, 0x00)  # no interrupts
+        self.write(0x69, 0x00)  # motion detection off
+        self.write(0x6C, 0x00)  # gyro and accel all on
+        if not self.mpu6050():
+            self.write(0x1D, 0x00)  # accel filter back to normal (MPU6500 only)
         self.write(0x1A, 0x03)  # low-pass filter ~41 Hz
         self.write(0x1B, 0x18)  # gyro range +-2000 dps
         self.write(0x1C, 0x10)  # accel range +-8 g (a fast crank pulls a few g)
@@ -149,6 +163,37 @@ class Sensor:
             except OSError:
                 pass
             time.sleep(0.01)
+
+    def sleep_until_motion(self):
+        """Low-power mode: gyro off, accelerometer sampling slowly, INT pin goes
+        high (and stays high until read) when the sensor moves."""
+        self.write(0x38, 0x00)
+        if self.mpu6050():
+            self.write(0x1C, 0x11)  # +-8 g, high-pass 5 Hz for motion detection
+            self.write(0x1F, 20)  # threshold 40 mg (2 mg per step)
+            self.write(0x20, 1)  # 1 ms above threshold
+            self.write(0x69, 0x15)
+            self.write(0x37, 0x30)  # INT active high, latched, cleared by any read
+            self.write(0x38, 0x40)  # motion interrupt
+            self.write(0x6C, 0x47)  # wake 5 times a second, gyro off
+            self.write(0x6B, 0x28)  # cycle mode, temperature off
+        else:  # MPU6500 family, including the 0x70 clone
+            self.write(0x6B, 0x00)
+            self.write(0x6C, 0x07)  # gyro off
+            self.write(0x1D, 0x09)  # accel filter for low-power mode
+            self.write(0x37, 0x30)  # INT active high, latched, cleared by any read
+            self.write(0x38, 0x40)  # wake-on-motion interrupt
+            self.write(0x69, 0xC0)  # compare each sample with the one before
+            self.write(0x1F, 16)  # threshold 64 mg (4 mg per step)
+            self.write(0x1E, 5)  # 7.8 samples a second
+            self.write(0x6B, 0x20)  # cycle mode
+        # The first low-power samples have nothing to compare with, so they look like
+        # movement and raise INT. Let a few go by, then clear the flag.
+        time.sleep(0.5)
+        self.read(0x3A, 1)
+
+    def moved(self):  # True once, after movement, while in sleep_until_motion mode
+        return bool(self.read(0x3A, 1)[0] & 0x40)
 
     def gyro(self):  # degrees/s
         x, y, z = struct.unpack(">hhh", self.read(0x43, 6))
@@ -320,6 +365,49 @@ class Commands:
         return out
 
 
+# ---------- Sleep ----------
+def sleep_until_pedalled(sensor, cmds):
+    """Light sleep until the crank moves (or a command arrives). The sensor stays
+    powered: deep sleep can't keep the VCC pin on, so it would cut the sensor off."""
+    send("status: sleeping, turn the crank to wake")
+    led.value = False
+    try:
+        if ble.advertising and not ble.connected:
+            ble.stop_advertising()
+    except Exception:
+        pass
+    sensor.sleep_until_motion()
+    asleep_at = time.monotonic()
+    while True:
+        woke = alarm.light_sleep_until_alarms(
+            alarm.pin.PinAlarm(INT_PIN, value=True, pull=True),
+            alarm.time.TimeAlarm(monotonic_time=time.monotonic() + 2))
+        if isinstance(woke, alarm.pin.PinAlarm):
+            if time.monotonic() - asleep_at < 1:  # leftover from entering low-power mode
+                try:
+                    sensor.read(0x3A, 1)
+                except OSError:
+                    pass
+                continue
+            how = "INT pin"
+            break
+        try:  # no INT wire, or it missed: ask the sensor itself
+            if sensor.moved():
+                how = "motion check"
+                break
+        except OSError:
+            how = "sensor not answering"
+            break
+        try:
+            if supervisor.runtime.serial_bytes_available or (ble.connected and uart.in_waiting):
+                how = "command"
+                break
+        except Exception:
+            pass
+    sensor.setup()
+    send("status: awake (%s)" % how)
+
+
 # ---------- Main loop ----------
 def main():
     keep_advertising()
@@ -335,6 +423,7 @@ def main():
     revs = 0
     rpm = 0.0
     job = None  # calibration step in progress
+    active_at = time.monotonic()  # last time the crank turned or a command came in
     last = time.monotonic()
     last_out = last
     blink_at = last
@@ -348,6 +437,7 @@ def main():
         keep_advertising()
 
         for c in cmds.poll():
+            active_at = now
             if c == "cal ?":
                 send("cal: " + cal.describe())
             elif c == "cal clear":
@@ -535,6 +625,17 @@ def main():
         if now - last_out >= 0.1:
             last_out = now
             send("{:.1f},{},{:.1f}".format(rpm, revs, phase))
+
+        if speed > 0 or job:
+            active_at = now
+        if now - active_at > IDLE_SLEEP:
+            try:
+                sleep_until_pedalled(sensor, cmds)
+            except OSError:
+                pass  # sensor trouble: the normal loop will notice and recover
+            rpm = 0.0
+            active_at = last = last_out = time.monotonic()
+            continue
 
         time.sleep(0.005)
 
