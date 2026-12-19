@@ -42,7 +42,7 @@ def draw(size):
 def main(out):
     QGuiApplication.instance() or QGuiApplication(["icon", "-platform", "offscreen"])
     with tempfile.TemporaryDirectory() as tmp:
-        iconset = os.path.join(tmp, "CrankTester.iconset")
+        iconset = os.path.join(tmp, "CrankLink.iconset")
         os.mkdir(iconset)
         for base in (16, 32, 128, 256, 512):
             draw(base).save(os.path.join(iconset, f"icon_{base}x{base}.png"))
@@ -52,4 +52,4 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "CrankTester.icns")
+    main(sys.argv[1] if len(sys.argv) > 1 else "CrankLink.icns")

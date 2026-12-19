@@ -10,7 +10,7 @@
 #
 # Bluetooth: standard Cycling Speed and Cadence (0x1816) and Cycling Power (0x1818, ESTIMATED
 # watts from cadence, see "power" below), so training apps such as MyWhoosh and Zwift see a
-# cadence sensor and a power source, plus Nordic UART for Crank Tester.
+# cadence sensor and a power source, plus Nordic UART for CrankLink.
 # Output, over USB serial and Bluetooth UART (device name CrankIMU):
 #   "rpm,revs,phase"  10 times a second while the sensor works. rpm is negative when
 #                     pedalling backward (needs the "cal spin" step to know which way is forward).

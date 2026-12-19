@@ -28,7 +28,7 @@ NEEDED = {"adafruit_ble": ("__init__", "advertising/__init__", "advertising/stan
                            "services/nordic", "uuid/__init__")}
 CIRCUITPYTHON_URL = "https://circuitpython.org/board/supermini_nrf52840/"
 BUNDLE_API = "https://api.github.com/repos/adafruit/Adafruit_CircuitPython_Bundle/releases/latest"
-BACKUP_DIR = os.path.expanduser("~/Library/Application Support/Crank Tester/backups")
+BACKUP_DIR = os.path.expanduser("~/Library/Application Support/CrankLink/backups")
 
 
 def _volumes():

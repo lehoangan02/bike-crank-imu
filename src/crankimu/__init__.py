@@ -5,7 +5,7 @@
         for r in sensor:
             print(r.rpm, r.revs, r.phase)
 
-The desktop app is in crankimu.app (pip install "crankimu[app]", then run crank-tester).
+The desktop app is in crankimu.app (pip install "crankimu[app]", then run cranklink).
 """
 from .protocol import CAL_STEPS, DEFAULT_NAME, Reading, parse_line
 from .sensor import Sensor, connect

@@ -9,7 +9,7 @@ never run on the real board.
   straight up, increasing forward). It takes commands over USB serial or Bluetooth UART:
   `cal still`, `cal spin`, `cal zero`, `cal ?`, `cal clear`. Calibration is kept in
   flash (`microcontroller.nvm`, header `CRK1`).
-- `crank_tester.py` has a crank-phase dial beside the cadence chart and a calibration
+- `cranklink.py` has a crank-phase dial beside the cadence chart and a calibration
   sheet (Cmd-K, the target button, or "Calibrate…" on the dial). It shows phase in the
   log and the CSV export.
 - `receive.py` prints the phase.

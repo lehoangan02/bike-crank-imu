@@ -1,16 +1,16 @@
-"""Crank Tester: native macOS-style testing app for the bike crank IMU.
+"""CrankLink: native macOS-style testing app for the bike crank IMU.
 
-Part of the crankimu package: pip install "crankimu[app]", then run crank-tester.
+Part of the crankimu package: pip install "crankimu[app]", then run cranklink.
 
 Reads "rpm,revs,phase" lines from the board over USB (pyserial) or Bluetooth
 (bleak, Nordic UART) and shows live cadence, crank phase, a chart, a log and
 simple checks. Calibrate (Cmd-K) sends "cal ..." commands back to the board.
 
-Every command is in the menu bar with its shortcut; Help > Crank Tester Guide
+Every command is in the menu bar with its shortcut; Help > CrankLink Guide
 (F1) lists them all. Settings is Cmd-, and Window > Debug Console (Opt-Cmd-L)
-shows the log, which is also written to ~/Library/Logs/Crank Tester/app.log.
+shows the log, which is also written to ~/Library/Logs/CrankLink/app.log.
 
-Bluetooth on macOS needs the app built with "make app" (Crank Tester.app), or
+Bluetooth on macOS needs the app built with "make app" (CrankLink.app), or
 started from the Terminal app: macOS stops it when started from an editor.
 """
 import csv
@@ -35,6 +35,7 @@ os.environ["QT_PLUGIN_PATH"] = os.path.join(os.path.dirname(PySide6.__file__), "
 
 from crankimu import __version__
 from crankimu.protocol import ANSI_RE, LINE_RE
+from crankimu.feed import Feed, reading_dict
 from crankimu.install import (CIRCUITPYTHON_URL, board_info, copy_uf2, find_bootloader,
                               find_circuitpy, firmware_state, install_firmware,
                               missing_libraries)
@@ -69,7 +70,7 @@ SIDEBAR_W = 232
 INSPECTOR_W = 280
 
 # ---------------------------------------------------------------- logging
-LOG_DIR = os.path.expanduser("~/Library/Logs/Crank Tester")
+LOG_DIR = os.path.expanduser("~/Library/Logs/CrankLink")
 log = logging.getLogger("crank")
 uilog, dlog, slog = log.getChild("ui"), log.getChild("board"), log.getChild("settings")
 
@@ -139,7 +140,8 @@ class TaskBridge(QObject):
 # Preferences only: nothing live (connection, faults) is remembered.
 DEFAULTS = {"appearance": "system", "chart_span": 60, "ble_name": "CrankIMU", "ask_cal": True,
             "log_rows": 500, "history_min": 30, "debug_logging": False, "show_inspector": True,
-            "show_setup": True, "power_w60": 60, "power_kind": "friction"}
+            "show_setup": True, "power_w60": 60, "power_kind": "friction",
+            "share": True, "share_http": 8765, "share_udp": 8766, "share_osc": 9000}
 
 
 class Settings(QObject):
@@ -149,7 +151,11 @@ class Settings(QObject):
     def __init__(self):
         super().__init__()
         path = os.environ.get("CRANK_SETTINGS")  # tests use a scratch file
-        self.q = QSettings(path, QSettings.IniFormat) if path else QSettings("Crank Tester", "Crank Tester")
+        self.q = QSettings(path, QSettings.IniFormat) if path else QSettings("CrankLink", "CrankLink")
+        if not path and not self.q.allKeys():  # first launch after the rename: bring settings over
+            old = QSettings("Crank Tester", "Crank Tester")
+            for k in old.allKeys():
+                self.q.setValue(k, old.value(k))
         self.v = {}
         for k, d in DEFAULTS.items():
             raw = self.q.value("prefs/" + k, d)
@@ -195,6 +201,7 @@ DARK = dict(
 
 # Line icons (Lucide-style, matching SF Symbols weight).
 PATHS = {
+    "share": '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
     "usb": '<circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/>',
     "bt": '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
     "wave": '<path d="M2 12h3l3-8 4 16 3-8h7"/>',
@@ -818,10 +825,12 @@ class Main(QMainWindow):
         self.crash_box = None
         self.task = TaskBridge()
         self.from_board = False  # True while copying the board's power setting into Settings
+        self.feed = None
+        self.feed_err = ""
         self.ticks = 0
         self.theming = False
 
-        self.setWindowTitle("Crank Tester")
+        self.setWindowTitle("CrankLink")
         self.resize(1180, 760)
         self.setMinimumSize(720, 600)
         # Normal macOS title bar: native dragging, resizing and full screen.
@@ -887,7 +896,7 @@ class Main(QMainWindow):
         self.anim = QTimer(self)
         self.anim.timeout.connect(self._animate)
         self.anim.start(33)
-        uilog.info("Crank Tester started")
+        uilog.info("CrankLink started")
 
     # ---------- commands, menus, panels ----------
     def _commands(self):
@@ -900,7 +909,7 @@ class Main(QMainWindow):
             Cmd("export", "Export CSV…", "Shift+Ctrl+E",
                 "Save every reading of this session (time, RPM, revolutions, phase) as a CSV file.", self.export_csv),
             Cmd("close", "Close Window", K.Close,
-                "Close the front window. Closing the main window quits Crank Tester.", self.close_front),
+                "Close the front window. Closing the main window quits CrankLink.", self.close_front),
             Cmd("live", "Live", "Ctrl+1", "Show live cadence, the cadence chart and the crank phase dial.",
                 lambda: self.set_view("live")),
             Cmd("log", "Log", "Ctrl+2", "Show the readings as a table, newest first.", lambda: self.set_view("log")),
@@ -925,6 +934,16 @@ class Main(QMainWindow):
                 "Stop reading from the board and free the USB port or Bluetooth link.", self.disconnect),
             Cmd("calibrate", "Calibrate…", "Ctrl+K",
                 "Teach the board which way is forward and where 0° is, in three short steps.", self.open_calibrate),
+            Cmd("share", "Share Data with Other Apps", None,
+                "Send live cadence, revolutions and crank angle to other programs on this Mac "
+                "(WebSocket, HTTP, UDP and OSC on localhost). Ports are in Settings ▸ Sharing.",
+                lambda: self.S.set("share", not self.S.get("share")), checkable=True),
+            Cmd("feedpage", "Open Feed Page", None,
+                "Open http://localhost:8765 in the browser: live numbers and copy-paste examples "
+                "for JavaScript, Python, Unity and OSC.", self.open_feed_page),
+            Cmd("copyfeed", "Copy Feed Address", None,
+                "Copy the WebSocket address (ws://localhost:8765/ws) to paste into another program.",
+                self.copy_feed_address),
             Cmd("forget", "Forget Calibration…", None,
                 "Erase the calibration saved on the board. Asks first.", self.forget_calibration),
             Cmd("firmware", "Install Firmware…", None,
@@ -944,11 +963,11 @@ class Main(QMainWindow):
             Cmd("setup", "Setup Assistant…", None,
                 "Step by step from parts to a calibrated sensor: wiring, CircuitPython, firmware, check, calibrate.",
                 lambda: self.show_window("setup")),
-            Cmd("guide", "Crank Tester Guide", [K.HelpContents, "F1"],
+            Cmd("guide", "CrankLink Guide", [K.HelpContents, "F1"],
                 "Search every command: where it is, its shortcut and what it does.",
                 lambda: self.show_window("guide")),
             Cmd("logs", "Reveal Logs in Finder", None, "Open the folder with the app's log files.", self.reveal_logs),
-            Cmd("about", "About Crank Tester", None, "Show the version and what the app is for.", self.about,
+            Cmd("about", "About CrankLink", None, "Show the version and what the app is for.", self.about,
                 R.AboutRole),
         ]
         self.cmds, self.A = cmds, {}
@@ -998,7 +1017,7 @@ class Main(QMainWindow):
     MENUS = {
         "File": ["settings", "-", "export", "-", "close"],
         "View": ["live", "log", "-", "Chart Span:span30,span60,span300", "-", "inspector"],
-        "Device": ["usb", "ble", "demo", "disconnect", "-", "calibrate", "forget", "-", "firmware", "-", "reset"],
+        "Device": ["usb", "ble", "demo", "disconnect", "-", "calibrate", "forget", "-", "share", "feedpage", "copyfeed", "-", "firmware", "-", "reset"],
         "Window": ["minimize", "zoom", "-", "@panels", "console", "-", "resetlayout"],
         "Help": ["setup", "guide", "logs", "-", "about"],
     }
@@ -1025,8 +1044,8 @@ class Main(QMainWindow):
                 else:
                     m.addAction(self.A[it])
                     self.where[it] = title
-        self.where["settings"] = "Crank Tester (app menu)"
-        self.where["about"] = "Crank Tester (app menu)"
+        self.where["settings"] = "CrankLink (app menu)"
+        self.where["about"] = "CrankLink (app menu)"
         missing = [c.key for c in self.cmds if c.key not in self.where]
         if missing:
             raise RuntimeError(f"Commands not in any menu: {missing}")
@@ -1425,6 +1444,7 @@ class Main(QMainWindow):
 
         group("Connection", [("transport", "Transport"), ("device", "Device"), ("time", "Connected for")])
         group("Data", [("lines", "Lines received"), ("rate", "Rate"), ("bad", "Unparsed lines"), ("age", "Last update")])
+        group("Sharing", [("share", "Other apps"), ("share_addr", "Address")])
         group("Last line", [("last", None)])
         group("Checks", [("c_stream", "Sensor streaming"), ("c_still", "Still reads 0 RPM"), ("c_turns", "Turns counted"),
                          ("c_back", "Backward seen"), ("c_cal", "Calibrated")], last=True)
@@ -1472,6 +1492,12 @@ class Main(QMainWindow):
             self._update_inspector()
         elif key == "ble_name":
             self.foot.setText(f"Board: SuperMini nRF52840\nAdvertises as {val}")
+        elif key == "share":
+            self.A["share"].setChecked(bool(val))
+            self.start_feed() if val else self.stop_feed()
+        elif key in ("share_http", "share_udp", "share_osc") and self.S.get("share"):
+            self.stop_feed()
+            self.start_feed()
         elif key in ("power_w60", "power_kind") and not self.from_board and self.conn:
             self.send(f"power {self.S.get('power_w60')} {self.S.get('power_kind')}")
         elif key == "log_rows":
@@ -1531,8 +1557,8 @@ class Main(QMainWindow):
         subprocess.Popen(["open", LOG_DIR])
 
     def about(self):
-        QMessageBox.about(self, "About Crank Tester",
-                          f"<b>Crank Tester</b> {VERSION}<br><br>Tests the bike crank IMU: live cadence, crank phase "
+        QMessageBox.about(self, "About CrankLink",
+                          f"<b>CrankLink</b> {VERSION}<br><br>Tests the bike crank IMU: live cadence, crank phase "
                           "and calibration, over USB or Bluetooth.")
 
     def on_crash(self, where, message):
@@ -1555,7 +1581,7 @@ class Main(QMainWindow):
         has = self.conn is not None or bool(self.samples)
         idx = 0 if not has else (1 if self.view == "live" else 2)
         self.stack.setCurrentIndex(idx)
-        self.title.setText("Crank Tester" if idx == 0 else ("Live" if self.view == "live" else "Log"))
+        self.title.setText("CrankLink" if idx == 0 else ("Live" if self.view == "live" else "Log"))
         for k, r in self.view_rows.items():
             r.set_selected(k == self.view and has)
         on = self.conn is not None
@@ -1677,6 +1703,8 @@ class Main(QMainWindow):
         if self.rev_base is None or revs < self.rev_base:
             self.rev_base = revs
         s = (time.time(), rpm, revs - self.rev_base, clean, phase)
+        if self.feed:
+            self.feed.publish(reading_dict(rpm, revs, phase, s[0], getattr(self.source, "device", None)))
         if phase is not None:
             self.dial.set(phase, rpm)
             self.v_phase.setText(f"{phase:.0f}°")
@@ -1788,6 +1816,14 @@ class Main(QMainWindow):
         now = time.time()
         names = {"usb": "USB", "ble": "Bluetooth", "demo": "Demo signal"}
         on = self.conn is not None
+        if "share" in self.kv:
+            if self.feed:
+                n = self.feed.client_count
+                self.kv["share"].setText(f"On · {n} listening" if n else "On")
+                self.kv["share_addr"].setText(f"localhost:{self.S.get('share_http')}")
+            else:
+                self.kv["share"].setText(self.feed_err or "Off")
+                self.kv["share_addr"].setText("–")
         self.kv["transport"].setText(names[self.conn] if on else "–")
         self.kv["device"].setText(getattr(self.source, "device", "–") if on else "–")
         secs = int(now - self.since)
@@ -1817,6 +1853,40 @@ class Main(QMainWindow):
             self.dial.update()
 
     # ---------- calibration ----------
+    # ---------- sharing with other programs ----------
+    def start_feed(self):
+        if self.feed:
+            return
+        try:
+            self.feed = Feed(self.S.get("share_http"), self.S.get("share_udp"), self.S.get("share_osc")).start()
+            self.feed_err = ""
+        except OSError as e:
+            self.feed = None
+            self.feed_err = f"Port {self.S.get('share_http')} is in use"
+            log.getChild("feed").error("couldn't share on port %s: %s", self.S.get("share_http"), e)
+            self.toast(f"Couldn't share data: port {self.S.get('share_http')} is in use. "
+                       "Pick another in Settings ▸ Sharing.", ok=False)
+        self._tick()
+
+    def stop_feed(self):
+        if self.feed:
+            self.feed.stop()
+            self.feed = None
+        self._tick()
+
+    def feed_url(self, ws=False):
+        port = self.S.get("share_http")
+        return f"ws://localhost:{port}/ws" if ws else f"http://localhost:{port}"
+
+    def open_feed_page(self):
+        if not self.feed:
+            self.S.set("share", True)
+        QDesktopServices.openUrl(QUrl(self.feed_url()))
+
+    def copy_feed_address(self):
+        QGuiApplication.clipboard().setText(self.feed_url(ws=True))
+        self.toast(f"Copied {self.feed_url(ws=True)}")
+
     def on_power(self, text):
         """The board's power setting ("60 W at 60 rpm, friction[, saved]") is the one that counts:
         copy it into Settings without sending it back."""
@@ -1908,9 +1978,10 @@ class Main(QMainWindow):
         q.setValue("geom/main", self.saveGeometry())
         q.setValue("state/main", self.saveState())
         self.disconnect(quiet=True)
+        self.stop_feed()
         for w in list(self.windows.values()):
             w.close()
-        uilog.info("Crank Tester closed")
+        uilog.info("CrankLink closed")
         super().closeEvent(e)
         QApplication.quit()
 
@@ -1932,8 +2003,10 @@ class Remembered(QWidget):
 class SettingsWindow(Remembered):
     """Settings (Cmd-,): tab icons on top, sized to each tab, changes apply at once."""
     key = "settings"
-    TABS = (("general", "General", "gear"), ("device", "Device", "chip"), ("advanced", "Advanced", "sliders"))
+    TABS = (("general", "General", "gear"), ("device", "Device", "chip"), ("sharing", "Sharing", "share"),
+            ("advanced", "Advanced", "sliders"))
     KEYS = {"general": ("appearance", "chart_span"), "device": ("ble_name", "ask_cal", "power_w60", "power_kind"),
+            "sharing": ("share", "share_http", "share_udp", "share_osc"),
             "advanced": ("log_rows", "history_min", "debug_logging")}
 
     def __init__(self, win):
@@ -2082,6 +2155,27 @@ class SettingsWindow(Remembered):
                   "Friction (most mini pedal exercisers): watts grow with cadence. "
                   "Magnetic (DeskCycle, basic trainers): watts grow with cadence squared.")
         self._buttons(g, "device")
+        return page
+
+    def _page_sharing(self):
+        page, g = self._form()
+        cb = QCheckBox("Share live data with other apps on this Mac")
+        cb.toggled.connect(lambda on: self.S.set("share", on))
+        self.ctl["share"] = cb
+        self._row(g, "Sharing", cb, "Only programs on this Mac can read it. Open the feed page for examples.")
+        for key, label, note in (("share_http", "Web port", "WebSocket ws://localhost:PORT/ws, and HTTP /latest, /stream."),
+                                 ("share_udp", "UDP port", "One JSON message per reading, sent to 127.0.0.1."),
+                                 ("share_osc", "OSC port", "/crank/rpm, /crank/revs, /crank/phase, /crank/backward.")):
+            sp = QSpinBox()
+            sp.setRange(1024, 65535)
+            sp.setFixedWidth(100)
+            sp.setKeyboardTracking(False)
+            sp.valueChanged.connect(lambda n, k=key: self.S.set(k, n))
+            self.ctl[key] = sp
+            self._row(g, label, sp, note)
+        page_btn = self.win._button("Open Feed Page", False, cb=self.win.open_feed_page)
+        page_btn.setToolTip("Live numbers and copy-paste examples for JavaScript, Python, Unity and OSC.")
+        self._buttons(g, "sharing", page_btn)
         return page
 
     def _page_advanced(self):
@@ -2245,7 +2339,7 @@ class ConsoleWindow(Remembered):
 
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export Log", os.path.expanduser(
-            time.strftime("~/Desktop/crank-tester-log-%Y-%m-%d-%H-%M.txt")), "Text (*.txt)")
+            time.strftime("~/Desktop/cranklink-log-%Y-%m-%d-%H-%M.txt")), "Text (*.txt)")
         if path:
             with open(path, "w") as f:
                 f.write(self.view.toPlainText() + "\n")
@@ -2254,20 +2348,20 @@ class ConsoleWindow(Remembered):
 
 
 class GuideWindow(Remembered):
-    """Help ▸ Crank Tester Guide: every command, searchable, built from the command list."""
+    """Help ▸ CrankLink Guide: every command, searchable, built from the command list."""
     key = "guide"
 
     def __init__(self, win):
         super().__init__(win)
         self.setObjectName("guidewin")
-        self.setWindowTitle("Crank Tester Guide")
+        self.setWindowTitle("CrankLink Guide")
         self.resize(820, 520)
         self.setMinimumSize(560, 320)
         v = QVBoxLayout(self)
         v.setContentsMargins(INSET, INSET, INSET, INSET)
         v.setSpacing(CTRL_GAP)
         top = QHBoxLayout()
-        t = QLabel("Everything Crank Tester can do")
+        t = QLabel("Everything CrankLink can do")
         t.setObjectName("title")
         top.addWidget(t)
         top.addStretch(1)
@@ -2382,7 +2476,7 @@ class SetupWindow(Remembered):
             self.steps[key] = b
             sv.addWidget(b)
         sv.addStretch(1)
-        self.startup = QCheckBox("Show when Crank Tester opens")
+        self.startup = QCheckBox("Show when CrankLink opens")
         self.startup.setStyleSheet("font-size: 11px; background: transparent;")
         self.startup.setChecked(win.S.get("show_setup"))
         self.startup.toggled.connect(lambda on: win.S.set("show_setup", on))
@@ -2606,14 +2700,14 @@ class SetupWindow(Remembered):
         tips = QLabel(
             "• <b>Live</b> (⌘1) shows cadence, the chart and the crank angle; <b>Log</b> (⌘2) every reading.<br>"
             "• <b>Export CSV</b> (⇧⌘E) saves a ride's readings.<br>"
-            "• <b>Help ▸ Crank Tester Guide</b> (F1) lists everything the app can do.<br>"
+            "• <b>Help ▸ CrankLink Guide</b> (F1) lists everything the app can do.<br>"
             "• <b>Window ▸ Debug Console</b> (⌥⌘L) shows what the board and the app are doing.<br>"
             "• Run this assistant again any time from <b>Help ▸ Setup Assistant</b>.")
         tips.setWordWrap(True)
         tips.setTextFormat(Qt.RichText)
         p.col.addWidget(tips)
         p.col.addSpacing(SECTION)
-        self._big(p, "Start Using Crank Tester", self.finish)
+        self._big(p, "Start Using CrankLink", self.finish)
         p.col.addStretch(1)
         return p
 
@@ -2725,7 +2819,7 @@ class SetupWindow(Remembered):
         if firmware_state(drive) == "different" and not confirm(
                 self, "Replace the code.py on the board?",
                 "The board's current code.py is saved on this Mac first "
-                "(~/Library/Application Support/Crank Tester/backups), then replaced by the crank firmware.",
+                "(~/Library/Application Support/CrankLink/backups), then replaced by the crank firmware.",
                 "Replace"):
             return
         self.busy = True
@@ -2859,9 +2953,9 @@ def name_the_app(name):
 
 
 def main():
-    name_the_app("Crank Tester")
+    name_the_app("CrankLink")
     app = QApplication(sys.argv)
-    app.setApplicationName("Crank Tester")
+    app.setApplicationName("CrankLink")
     app.setApplicationVersion(VERSION)
     logs = setup_logging()
     settings = Settings()
@@ -2870,6 +2964,9 @@ def main():
     crash = CrashBridge()
     install_crash_handlers(crash)
     w = Main(settings, logs)
+    w.A["share"].setChecked(bool(settings.get("share")))
+    if settings.get("share"):
+        w.start_feed()
     crash.crashed.connect(w.on_crash)
     if "--demo" in sys.argv:
         w.connect_to("demo")

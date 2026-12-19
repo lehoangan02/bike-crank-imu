@@ -1,5 +1,5 @@
-"""Start Crank Tester from a checkout without installing: python3 crank_tester.py
-(Installed with pip, run crank-tester instead.)"""
+"""Start CrankLink from a checkout without installing: python3 cranklink.py
+(Installed with pip, run cranklink instead.)"""
 import os
 import sys
 

@@ -18,7 +18,8 @@ test = ["pytest"]
 
 [project.scripts]
 crankimu = "crankimu.__main__:main"
-crank-tester = "crankimu.app:main"
+cranklink = "crankimu.app:main"
+crank-tester = "crankimu.app:main"  # old name
 
 [project.urls]
 Source = "https://github.com/lehoangan02/bike-crank-imu"
