@@ -45,7 +45,7 @@ NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # board -> computer
 NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"  # computer -> board
 # "rpm,revs" (old firmware) or "rpm,revs,phase"
-LINE_RE = re.compile(r"(\d+(?:\.\d+)?),(\d+)(?:,(\d+(?:\.\d+)?))?\s*$")
+LINE_RE = re.compile(r"(-?\d+(?:\.\d+)?),(\d+)(?:,(\d+(?:\.\d+)?))?\s*$")  # rpm < 0 = backward
 ANSI_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;]*[A-Za-z]")
 
 # ---------------------------------------------------------------- colours
@@ -351,7 +351,7 @@ class Chart(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         now = time.time()
-        pts = [s for s in self.win.samples if s[0] >= now - self.span]
+        pts = [(s[0], abs(s[1])) for s in self.win.samples if s[0] >= now - self.span]
         top = max(60, math.ceil(max([s[1] for s in pts] + [0]) / 30) * 30)
         L, R, T, B = 34, 8, 8, 22
         pw, ph = w - L - R, h - T - B
@@ -449,8 +449,8 @@ class CrankDial(QWidget):
             return
         acc = QColor(C["accent"])
         # A short trail behind the arm shows how fast it is turning.
-        sweep = min(self.rpm * 6 * 0.25, 270)
-        if sweep > 2:
+        sweep = max(-270, min(self.rpm * 6 * 0.25, 270))  # negative when pedalling backward
+        if abs(sweep) > 2:
             tr = QColor(acc)
             tr.setAlpha(45)
             pen = QPen(tr, 8)
@@ -647,6 +647,7 @@ class Main(QMainWindow):
         self.mov_max = 0.0
         self.view = "live"
         self.cal_state = {"still": None, "spin": None, "zero": None}  # None = unknown
+        self.back_n = 0
         self.sheet = None
 
         self.setWindowTitle("Crank Tester")
@@ -856,6 +857,7 @@ class Main(QMainWindow):
             u = QLabel(unit)
             u.setObjectName("unit")
             row.addWidget(u, 0, Qt.AlignBottom)
+            c.unit = u
         row.addStretch(1)
         v.addWidget(k)
         v.addLayout(row)
@@ -1049,7 +1051,7 @@ class Main(QMainWindow):
         group("Connection", [("transport", "Transport"), ("device", "Device"), ("time", "Connected for")])
         group("Data", [("lines", "Lines received"), ("rate", "Rate"), ("bad", "Unparsed lines"), ("age", "Last update")])
         group("Last line", [("last", None)])
-        group("Checks", [("c_stream", "Sensor streaming"), ("c_still", "Still reads 0 RPM"), ("c_turns", "Turns counted"), ("c_cal", "Calibrated")])
+        group("Checks", [("c_stream", "Sensor streaming"), ("c_still", "Still reads 0 RPM"), ("c_turns", "Turns counted"), ("c_back", "Backward seen"), ("c_cal", "Calibrated")])
         v.addStretch(1)
         return w
 
@@ -1227,6 +1229,12 @@ class Main(QMainWindow):
             self.bad += 1
             return
         rpm, revs = float(m.group(1)), int(m.group(2))
+        back = rpm < 0
+        c1 = self.stat_cards[0]
+        c1.unit.setText("RPM · backward" if back else "RPM")
+        c1.unit.setStyleSheet(f"color: {self.C['orange']}; font-weight: 600;" if back else "")
+        if back:
+            self.back_n += 1
         phase = float(m.group(3)) if m.group(3) else None
         if self.rev_base is None or revs < self.rev_base:
             self.rev_base = revs
@@ -1245,7 +1253,7 @@ class Main(QMainWindow):
             self.mov_sum += rpm
             self.mov_n += 1
             self.mov_max = max(self.mov_max, rpm)
-        self.v_rpm.setText(str(round(rpm)))
+        self.v_rpm.setText(str(round(abs(rpm))))
         self.v_revs.setText(str(s[2]))
         self.v_avg.setText(str(round(self.mov_sum / self.mov_n)) if self.mov_n else "–")
         self.v_max.setText(str(round(self.mov_max)) if self.mov_n else "–")
@@ -1281,6 +1289,7 @@ class Main(QMainWindow):
         self.still_seen = False
         self.mov_sum = self.mov_n = 0
         self.mov_max = 0.0
+        self.back_n = 0
         self.table.setRowCount(0)
         self.log_count.setText("0")
         self.kv["last"].setText("–")
@@ -1334,6 +1343,9 @@ class Main(QMainWindow):
         self._check("c_still", self.still_seen if self.samples else None, "Yes", "Not yet")
         last = self.samples[-1] if self.samples else None
         self._check("c_turns", (last[2] > 0) if last else None, f"{last[2] if last else 0} so far", "Spin it")
+        sp = self.cal_state["spin"]
+        self._check("c_back", None if not self.samples else (True if self.back_n else (None if sp else False)),
+                    "Yes", "Needs spin step")
         cs = list(self.cal_state.values())
         self._check("c_cal", None if (not on or None in cs) else all(cs), "Yes",
                     "Partly" if any(cs) else "No")

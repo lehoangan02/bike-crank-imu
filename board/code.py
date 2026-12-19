@@ -9,7 +9,8 @@
 # - safemode.py restarts the board after a power dip.
 #
 # Output, over USB serial and Bluetooth UART (device name CrankIMU):
-#   "rpm,revs,phase"  10 times a second while the sensor works.
+#   "rpm,revs,phase"  10 times a second while the sensor works. rpm is negative when
+#                     pedalling backward (needs the "cal spin" step to know which way is forward).
 #                     phase = crank angle in degrees, 0 = arm straight up, increasing forward.
 #   "status: ..."     what is wrong, every 2 s while the sensor is missing
 #   "cal: ..."        answers to calibration commands
@@ -617,10 +618,15 @@ def main():
         else:
             still_time = 0.0
 
+        # Signed once the spin step has taught it which way is forward:
+        # negative RPM = pedalling backward. Without that step, always positive.
         speed = abs(rate)
         if speed < 15:  # ignore noise and small wobbles
             speed = 0.0
-        rpm = rpm * 0.8 + (speed / 6.0) * 0.2
+        signed = -speed if rate < 0 else speed
+        rpm = rpm * 0.8 + (signed / 6.0) * 0.2
+        if abs(rpm) < 0.05:
+            rpm = 0.0
 
         if now - last_out >= 0.1:
             last_out = now

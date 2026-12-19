@@ -31,7 +31,8 @@ async def main():
                 parts = line.split(",")
                 rpm, revs = float(parts[0]), int(parts[1])
                 phase = f"   phase {float(parts[2]):5.1f}°" if len(parts) > 2 else ""
-                print(f"Cadence {rpm:6.1f} RPM   revs {revs}{phase}")
+                way = "  backward" if rpm < 0 else ""
+                print(f"Cadence {abs(rpm):6.1f} RPM{way}   revs {revs}{phase}")
             except (ValueError, IndexError):
                 if line:
                     print(line)  # status lines, e.g. "status: sensor has no power ..."
