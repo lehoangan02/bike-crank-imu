@@ -1,15 +1,15 @@
 # Not done yet: crank phase and calibration
 
-Status on 2026-12-18. The software for crank phase and calibration is written and pushed
+Status on 2026-12-18, updated 2026-12-19. The software for crank phase and calibration is written and pushed
 (commit 36c90d8), but it is **not finished**: the steps that need a turning crank were
 never run on the real board.
 
 ## What exists
-- `board/code.py` sends `rpm,revs,phase` 10 times a second (phase in degrees, 0 = arm
+- `src/crankimu/firmware/code.py` (`board/code.py`) sends `rpm,revs,phase` 10 times a second (phase in degrees, 0 = arm
   straight up, increasing forward). It takes commands over USB serial or Bluetooth UART:
   `cal still`, `cal spin`, `cal zero`, `cal ?`, `cal clear`. Calibration is kept in
   flash (`microcontroller.nvm`, header `CRK1`).
-- `cranklink.py` has a crank-phase dial beside the cadence chart and a calibration
+- CrankLink (`src/crankimu/app.py`) has a crank-phase dial beside the cadence chart and a calibration
   sheet (Cmd-K, the target button, or "Calibrate…" on the dial). It shows phase in the
   log and the CSV export.
 - `receive.py` prints the phase.
@@ -36,10 +36,16 @@ never run on the real board.
 4. Check the phase over Bluetooth as well as USB (10 Hz lines, and commands sent via
    NUS RX `6e400002-…`).
 5. Possible tuning, depending on the results above:
-   - gravity correction gain (0.15 per sample, only below 60 °/s)
+   - gravity correction gain (0.03 per sample, only below 30 °/s, lowered 2026-12-19)
    - accel magnitude window (0.7–1.3 g; this clone reads about 1.12 g at rest)
    - rate deadband (3 °/s)
 
 ## Found while testing
 For about 0.3 s after waking, the MPU6500 clone's gyro reads wrong: up to 10 °/s. The
 firmware now discards the first 0.5 s of readings.
+
+## Checked since (2026-12-19)
+- MyWhoosh finds `CrankIMU` and reads cadence and estimated power: the rider moves (70 W at 74 RPM with 60 W at 60 RPM, friction).
+- The board advertises the cadence (0x1816), power (0x1818) and UART services; a Bluetooth client receives cadence and power notifications.
+- CrankLink's data feed works with the demo signal (WebSocket, HTTP, UDP, OSC): not yet with the real board over Bluetooth.
+

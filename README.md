@@ -1,6 +1,35 @@
 # Bike crank IMU
 
-Cadence sensor for a bike crank: SuperMini nRF52840 + MPU6050 (or an MPU6500 clone sold as one), running CircuitPython 11. It counts crank turns and sends `rpm,revs,phase` (cadence, turns, crank angle) over USB serial and Bluetooth.
+A cadence sensor you strap to a bike crank or pedal exerciser: a SuperMini nRF52840 and an MPU6050 (or an MPU6500 clone sold as one) running CircuitPython 11. It measures cadence, counts revolutions and tracks the crank angle. It sends them over USB and Bluetooth: to **training apps** (MyWhoosh, Zwift), to the **CrankLink** Mac app, and through CrankLink to **your own programs**.
+
+| Read the data with | How |
+|---|---|
+| MyWhoosh, Zwift… | Pair `CrankIMU` as a cadence sensor and power source (watts are estimated) |
+| CrankLink (Mac app) | Live cadence, angle, chart, log, calibration, firmware install ([docs/app.md](docs/app.md)) |
+| Your programs, games, browser pages | CrankLink shares every reading on this Mac over WebSocket, HTTP, UDP and OSC ([docs/feed.md](docs/feed.md)) |
+| Your Python code | The `crankimu` library, straight from the board |
+
+## Install
+
+Everything (the library, CrankLink and the board firmware) is one Python package, installed from GitHub:
+
+```bash
+pip install "crankimu[app] @ git+https://github.com/lehoangan02/bike-crank-imu"
+cranklink
+```
+
+- **Library only:** leave out `[app]` and you skip the Qt download.
+- **Access:** the repo is private, so pip uses your GitHub login.
+- **Setup:** on first launch, CrankLink's **Setup Assistant** walks through the rest. That covers wiring, putting CircuitPython on the board, installing the firmware, checking the sensor and calibrating.
+
+### Mac app (no Terminal window)
+
+```bash
+make app        # builds dist/CrankLink.app
+make install    # same, then copies it to /Applications
+```
+
+Or double-click **CrankLink.command**. It builds the app the first time (and after the code changes), opens it, and closes its own Terminal window. Other rules: `make test`, `make run`, `make clean`.
 
 ## Wiring
 
@@ -10,52 +39,32 @@ Cadence sensor for a bike crank: SuperMini nRF52840 + MPU6050 (or an MPU6500 clo
 | GND | GND |
 | SCL | 020 (P0_20) |
 | SDA | 017 (P0_17) |
+| INT | 022 (P0_22): optional, wakes the board instantly when you start pedalling |
 
-Leave XCL, XDA, AD0 and INT unconnected.
+Leave XCL, XDA and AD0 unconnected. The firmware also finds the sensor if SDA and SCL are swapped.
 
-## Install
+**Battery:** connect the LiPo to the TP4056 BAT pads, then through the switch to the board's B+ and B−. Charge it through the TP4056's USB port.
 
-Everything (the reading library, the desktop app and the board firmware) is one Python package, installed straight from GitHub:
+## Training apps (MyWhoosh, Zwift)
 
-```bash
-pip install "crankimu[app] @ git+https://github.com/lehoangan02/bike-crank-imu"
-cranklink
-```
+The board advertises the standard Bluetooth **Cycling Speed and Cadence** and **Cycling Power** services. In the app, pair `CrankIMU` as both the **cadence sensor** and the **power source**.
 
-Leave out `[app]` if you only want the library (no Qt download). The repo is private, so pip needs your GitHub access (it uses your git login).
+- **Watts are estimated from cadence.** The sensor can't feel how hard you push. Set the watts at 60 RPM and the resistance type (a friction knob, or magnetic) in CrankLink ▸ Settings ▸ Device. Good enough for riding alone, but don't race other people on estimated watts.
+- **One Bluetooth connection at a time:** close CrankLink before pairing in a training app.
+- **Sleep:** after 60 s without pedalling the board sleeps, and the app reconnects when you pedal again.
 
-The first time CrankLink opens, its **Setup Assistant** walks through the rest: wiring, putting CircuitPython on the board, installing the firmware (it copies `code.py`, `safemode.py` and the Bluetooth library for you), checking the sensor, and calibrating. Open it again any time from **Help ▸ Setup Assistant**.
+## Use the data in your own programs
 
-Without the app: `crankimu --install-firmware` copies the firmware onto a plugged-in `CIRCUITPY` drive.
+Open CrankLink and connect. While it's open, any program on this Mac can read the live readings, e.g. `{"rpm": 72.4, "revs": 118, "phase": 215.0, …}`:
 
-### Mac app (no Terminal window)
+| How | Address |
+|---|---|
+| WebSocket | `ws://localhost:8765/ws` |
+| HTTP | `http://localhost:8765/latest`, `/stream` |
+| UDP | JSON to `127.0.0.1:8766` |
+| OSC | `127.0.0.1:9000` (`/crank/rpm`, `/crank/revs`, `/crank/phase`, …) |
 
-```bash
-make app        # builds dist/CrankLink.app
-make install    # same, then copies it to /Applications
-```
-
-Or double-click **CrankLink.command**: it builds the app the first time (and after the code changes), opens it and closes its own Terminal window. The app asks for Bluetooth permission itself, so it works when opened from Finder or the Dock. Other rules: `make test`, `make run`, `make clean`.
-
-## Use the data in other programs
-
-Open CrankLink and connect to the board. While it's open, any program on this Mac can read the live data; nothing in this repo needs changing. Open <http://localhost:8765> (Device ▸ Open Feed Page) for live numbers and copy-paste examples.
-
-| How | Address | Good for |
-|---|---|---|
-| WebSocket | `ws://localhost:8765/ws` | browser pages, Unity, Node |
-| HTTP | `http://localhost:8765/latest` (JSON), `/stream` (Server-Sent Events) | anything, `curl` |
-| UDP | JSON datagrams to `127.0.0.1:8766` | Python, Unity, Processing |
-| OSC | `127.0.0.1:9000`: `/crank/rpm`, `/crank/cadence`, `/crank/revs`, `/crank/phase`, `/crank/backward` | TouchDesigner, Max, Pure Data |
-
-Each reading: `{"rpm": 72.4, "cadence": 72.4, "revs": 118, "phase": 215.0, "backward": false, "time": …, "device": "CrankIMU"}`. Turn it off or change ports in Settings ▸ Sharing. Only this Mac can connect.
-
-```python
-import socket, json   # Python, no packages needed
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 8766))
-while True:
-    r = json.loads(s.recv(1024)); print(r["rpm"], r["revs"], r["phase"])
-```
+Live page with examples: <http://localhost:8765>. Examples for JavaScript, Python, Unity and OSC are in [docs/feed.md](docs/feed.md).
 
 ## Library
 
@@ -68,39 +77,40 @@ with crankimu.connect("ble") as sensor:      # "usb", "ble" or "demo"
 ```
 
 - `connect(kind, name="CrankIMU", port=None, on_message=None, timeout=20)` returns a `Sensor`. Iterate it, or call `read(timeout)`.
-- `sensor.calibrate("still" | "spin" | "zero" | "?" | "clear")` sends calibration commands. Answers (`cal: ...`) and status lines go to `on_message` and `sensor.messages`.
-- `parse_line(text)` turns one board line into a `Reading` (or `None`).
-- Command line: `crankimu ble` (or `usb`, `demo`) prints readings; `crankimu --help` for options.
+- `sensor.calibrate("still" | "spin" | "zero" | "?" | "clear")` runs a calibration step, and `sensor.set_power(80, "magnetic")` sets the estimated power.
+- `cal:`, `power:` and `status:` messages go to `on_message` and `sensor.messages`.
+- `parse_line(text)` turns one board line into a `Reading`, or `None` for other lines.
+- `crankimu.feed.Feed` is the sharing server CrankLink uses.
+- Command line:
+  - `crankimu ble` (or `usb`, `demo`) prints readings.
+  - `crankimu --install-firmware` copies the firmware onto a plugged-in board.
 
 On macOS, Bluetooth only works from the built app or from the Terminal app, not from an editor's built-in terminal.
 
-## Board setup by hand
+## Firmware
 
-1. Double-tap RST to GND. Drag the CircuitPython `.uf2` for **SuperMini NRF52840** from circuitpython.org onto the `NICENANO` drive.
-2. From the Adafruit library bundle (11.x), copy into `CIRCUITPY/lib`:
-   - `adafruit_ble/`: only `__init__`, `advertising/__init__` + `standard`, `attributes/`, `characteristics/__init__` + `stream`, `services/__init__` + `nordic`, `uuid/`.
-3. Copy `src/crankimu/firmware/code.py` and `safemode.py` to `CIRCUITPY/` (`board/` links to the same folder).
+`src/crankimu/firmware/code.py` (`board/` links there) is the CircuitPython code on the board. [docs/firmware.md](docs/firmware.md) covers:
+- Bluetooth services and data formats
+- the text protocol and commands (`cal …`, `power …`)
+- the flash layout and hardware notes
 
-## Running without the app
+**Install it by hand:**
+1. Put CircuitPython for the **SuperMini NRF52840** on the board: double-tap RST to GND, then drag the `.uf2` from circuitpython.org onto the `NICENANO` drive.
+2. Copy the needed `adafruit_ble` files into `CIRCUITPY/lib`. They're listed in the firmware doc.
+3. Copy `code.py` and `safemode.py` onto `CIRCUITPY/`.
 
-- **USB:** open the serial console (Thonny or `screen /dev/cu.usbmodem* 115200`). Each line is `rpm,revs,phase`.
-- **Bluetooth:** `crankimu ble`, or `receive.py` from the Mac's Terminal app (or double-click `ble-test.command`). The board advertises as `CrankIMU`.
+**Without any app:**
+- **USB:** a serial console (`screen /dev/cu.usbmodem* 115200`, or Thonny) shows `rpm,revs,phase` lines.
+- **Bluetooth:** `crankimu ble`, or `receive.py`, or double-click `ble-test.command`.
 
-## Notes
+## Repo layout
 
-- Training apps (MyWhoosh, Zwift…): the board also advertises the standard Bluetooth **Cycling Speed and Cadence** and **Cycling Power** services, so it pairs as a **cadence sensor** and a **power source** named `CrankIMU`. The watts are **estimated** from cadence (the sensor can't feel how hard you push): set them in CrankLink ▸ Settings ▸ Device (watts at 60 RPM, friction or magnetic resistance), or send `power 60 friction`. Fine for riding alone; don't race other people on estimated watts. One Bluetooth connection at a time: disconnect CrankLink before pairing it in the app.
-
-- This sensor reports chip ID `0x70` (an MPU6500 clone), so the code reads the gyro registers directly instead of using `adafruit_mpu6050`.
-- Hardware I2C was unreliable with this wiring, so the code uses software I2C (`bitbangio`) at 20 kHz.
-- The code doesn't send a soft reset (`PWR_MGMT_1 = 0x80`): the clone stopped answering after one.
-- `VCC_OFF` (P0_13) set high switches the board's VCC pin on.
-
-## CrankLink app
-
-CrankLink is a native Mac-style desktop app (PySide6). It connects to the board over **USB** or **Bluetooth** and shows live cadence, revolutions, crank angle, a chart, a log and simple checks, calibrates the board, installs its firmware, and exports CSV. A demo signal lets you try it without the board. Close Thonny first, because only one program can use the USB port at a time. From a checkout, `python3 cranklink.py` also starts it.
-
-Shortcuts: ⌘U USB · ⌘B Bluetooth · ⌘D demo · ⌘. disconnect · ⌘K calibrate · ⌘R reset session · ⇧⌘E export CSV · ⌘1/⌘2 Live/Log · ⌥⌘I inspector · ⌥⌘R raw stream panel · ⌥⌘L Debug Console · ⌘, Settings · F1 or ⌘? guide.
-
-Every command is in the menu bar, and **Help ▸ CrankLink Guide** lists them all with what they do. The app logs to the Debug Console and to `~/Library/Logs/CrankLink/app.log` (Help ▸ Reveal Logs in Finder).
-
-With Anaconda, the app sets `QT_PLUGIN_PATH` itself, because Anaconda's `qt.conf` otherwise hides PySide6's macOS plugin.
+| Path | What |
+|---|---|
+| `src/crankimu/` | Library: `protocol`, `sources`, `sensor`, `feed`, `install`, CLI (`__main__`) |
+| `src/crankimu/app.py` | CrankLink |
+| `src/crankimu/firmware/` | Board code (`board/` is a link to it) |
+| `packaging/`, `Makefile` | Building CrankLink.app (PyInstaller) |
+| `tests/` | `make test` |
+| `docs/` | App, feed and firmware reference |
+| `TODO.md` | What's left to test on the hardware |
