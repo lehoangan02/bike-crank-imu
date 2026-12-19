@@ -407,6 +407,8 @@ class CrankDial(QWidget):
         self.phase = None
         self.rpm = 0.0
         self.at = 0.0
+        self.shown = None  # angle on screen, glides toward the readings
+        self.shown_at = 0.0
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -414,11 +416,27 @@ class CrankDial(QWidget):
         self.phase, self.rpm, self.at = phase, rpm, time.monotonic()
 
     def angle(self):
-        """Last phase moved on by the current speed, so the arm turns smoothly between updates."""
+        """Angle to draw. Bluetooth delivers readings in bursts, so the arm keeps turning
+        at the current speed between them and is eased toward each new reading instead
+        of jumping to it."""
         if self.phase is None:
+            self.shown = None
             return None
-        ahead = min(time.monotonic() - self.at, 0.15)
-        return (self.phase + self.rpm * 6 * ahead) % 360
+        now = time.monotonic()
+        vel = self.rpm * 6  # degrees per second, negative = backward
+        if self.shown is None:
+            self.shown, self.shown_at = self.phase, now
+        dt = min(now - self.shown_at, 0.1)
+        self.shown_at = now
+        self.shown += vel * dt
+        target = self.phase + vel * min(now - self.at, 0.5)
+        err = (target - self.shown + 180) % 360 - 180
+        if abs(err) > 90:  # reconnected or zero just set: jump
+            self.shown = target
+        else:
+            self.shown += err * min(1.0, dt * 8)
+        self.shown %= 360
+        return self.shown
 
     def paintEvent(self, _):
         C = self.C

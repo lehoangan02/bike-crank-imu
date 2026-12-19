@@ -593,11 +593,12 @@ def main():
         step = rate * dt if abs(rate) >= 3 else 0.0
         phase += step
         total += step
-        # Slow or stopped: pull the phase toward the angle gravity gives, so it never drifts.
-        if abs(rate) < 60 and 0.7 < norm(a) < 1.3:
+        # Slow or stopped: gently pull the phase toward the angle gravity gives, so it never
+        # drifts. Gently, because hands on the pedals shake the accelerometer.
+        if abs(rate) < 30 and 0.7 < norm(a) < 1.3:
             p = cal.gravity_phase(a)
             if p is not None:
-                err = wrap180(p - phase) * 0.15
+                err = wrap180(p - phase) * 0.03
                 phase += err
                 total += err
         phase %= 360.0
