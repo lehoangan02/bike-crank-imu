@@ -152,10 +152,12 @@ class Settings(QObject):
         super().__init__()
         path = os.environ.get("CRANK_SETTINGS")  # tests use a scratch file
         self.q = QSettings(path, QSettings.IniFormat) if path else QSettings("CrankLink", "CrankLink")
-        if not path and not self.q.allKeys():  # first launch after the rename: bring settings over
+        if not path and not self.q.contains("migrated/crank_tester"):  # once, after the rename
             old = QSettings("Crank Tester", "Crank Tester")
-            for k in old.allKeys():
-                self.q.setValue(k, old.value(k))
+            for k in old.allKeys():  # on macOS allKeys() also lists system-wide keys: copy only ours
+                if k.split("/")[0] in ("prefs", "geom", "state") and not self.q.contains(k):
+                    self.q.setValue(k, old.value(k))
+            self.q.setValue("migrated/crank_tester", True)
         self.v = {}
         for k, d in DEFAULTS.items():
             raw = self.q.value("prefs/" + k, d)
