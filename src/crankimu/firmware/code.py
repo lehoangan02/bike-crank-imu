@@ -75,9 +75,9 @@ class CadenceService(Service):
     # flags (0x02 = crank data), cumulative crank revolutions, last crank event (1/1024 s)
     measurement = StructCharacteristic("<BHH", uuid=StandardUUID(0x2A5B), properties=Characteristic.NOTIFY)
     feature = StructCharacteristic("<H", uuid=StandardUUID(0x2A5C), properties=Characteristic.READ,
-                                   initial_value=struct.pack("<H", 0x0002))  # crank revolutions supported
+                                   initial_value=(0x0002,))  # crank revolutions supported
     location = StructCharacteristic("<B", uuid=StandardUUID(0x2A5D), properties=Characteristic.READ,
-                                    initial_value=struct.pack("<B", 6))  # right crank
+                                    initial_value=(6,))  # right crank
 
 
 ble = BLERadio()
