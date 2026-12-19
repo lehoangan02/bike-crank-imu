@@ -139,7 +139,7 @@ class TaskBridge(QObject):
 # Preferences only: nothing live (connection, faults) is remembered.
 DEFAULTS = {"appearance": "system", "chart_span": 60, "ble_name": "CrankIMU", "ask_cal": True,
             "log_rows": 500, "history_min": 30, "debug_logging": False, "show_inspector": True,
-            "show_setup": True}
+            "show_setup": True, "power_w60": 60, "power_kind": "friction"}
 
 
 class Settings(QObject):
@@ -817,6 +817,7 @@ class Main(QMainWindow):
         self.windows = {}
         self.crash_box = None
         self.task = TaskBridge()
+        self.from_board = False  # True while copying the board's power setting into Settings
         self.ticks = 0
         self.theming = False
 
@@ -1471,6 +1472,8 @@ class Main(QMainWindow):
             self._update_inspector()
         elif key == "ble_name":
             self.foot.setText(f"Board: SuperMini nRF52840\nAdvertises as {val}")
+        elif key in ("power_w60", "power_kind") and not self.from_board and self.conn:
+            self.send(f"power {self.S.get('power_w60')} {self.S.get('power_kind')}")
         elif key == "log_rows":
             if self.view == "log":
                 self._fill_log()
@@ -1633,6 +1636,7 @@ class Main(QMainWindow):
             self.toast(text.split(" · ")[0])
             if self.S.get("ask_cal"):
                 QTimer.singleShot(600, lambda: self.send("cal ?"))
+            QTimer.singleShot(900, lambda: self.send("power ?"))
         else:
             lg.info("%s", text)
         self.set_status(text if state != "off" else "Not connected", state)
@@ -1650,6 +1654,10 @@ class Main(QMainWindow):
             return
         if clean.startswith("status:"):
             dlog.info("%s", clean)
+            return
+        if clean.startswith("power:"):
+            dlog.info("%s", clean)
+            self.on_power(clean[6:].strip())
             return
         m = LINE_RE.search(clean)
         if not m:
@@ -1809,6 +1817,23 @@ class Main(QMainWindow):
             self.dial.update()
 
     # ---------- calibration ----------
+    def on_power(self, text):
+        """The board's power setting ("60 W at 60 rpm, friction[, saved]") is the one that counts:
+        copy it into Settings without sending it back."""
+        m = re.match(r"(\d+(?:\.\d+)?) W at 60 rpm, (friction|magnetic)(, (saved|not saved))?", text)
+        if not m:
+            self.toast(f"Board: {text}", ok=False)
+            return
+        self.from_board = True
+        try:
+            self.S.set("power_w60", int(round(float(m.group(1)))))
+            self.S.set("power_kind", m.group(2))
+        finally:
+            self.from_board = False
+        if m.group(4):
+            self.toast(f"Estimated power: {m.group(1)} W at 60 RPM, {m.group(2)}"
+                       + ("" if m.group(4) == "saved" else " (not saved on the board)"), ok=m.group(4) == "saved")
+
     def send(self, text):
         if self.source and hasattr(self.source, "send"):
             try:
@@ -1908,7 +1933,7 @@ class SettingsWindow(Remembered):
     """Settings (Cmd-,): tab icons on top, sized to each tab, changes apply at once."""
     key = "settings"
     TABS = (("general", "General", "gear"), ("device", "Device", "chip"), ("advanced", "Advanced", "sliders"))
-    KEYS = {"general": ("appearance", "chart_span"), "device": ("ble_name", "ask_cal"),
+    KEYS = {"general": ("appearance", "chart_span"), "device": ("ble_name", "ask_cal", "power_w60", "power_kind"),
             "advanced": ("log_rows", "history_min", "debug_logging")}
 
     def __init__(self, win):
@@ -2040,6 +2065,22 @@ class SettingsWindow(Remembered):
         cb.toggled.connect(lambda on: self.S.set("ask_cal", on))
         self.ctl["ask_cal"] = cb
         self._row(g, "On connect", cb, "Sends \"cal ?\" to the board, so the Calibrated check is filled in.")
+        sp = QSpinBox()
+        sp.setRange(5, 600)
+        sp.setSingleStep(5)
+        sp.setSuffix(" W at 60 RPM")
+        sp.setFixedWidth(160)
+        sp.setKeyboardTracking(False)  # send once, not on every digit typed
+        sp.valueChanged.connect(lambda n: self.S.set("power_w60", n))
+        self.ctl["power_w60"] = sp
+        self._row(g, "Estimated power", sp,
+                  "Training apps such as MyWhoosh need watts to move your rider. The sensor can't feel how "
+                  "hard you push, so it estimates: raise this if the ride feels too easy for the effort. "
+                  "Saved on the board.")
+        self._row(g, "Resistance", self._combo("power_kind", [("Friction knob", "friction"),
+                                                             ("Magnetic", "magnetic")]),
+                  "Friction (most mini pedal exercisers): watts grow with cadence. "
+                  "Magnetic (DeskCycle, basic trainers): watts grow with cadence squared.")
         self._buttons(g, "device")
         return page
 

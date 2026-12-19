@@ -12,7 +12,8 @@ The board sends one line about 10 times a second:
 
 Other lines start with "status:" (sleeping, awake, sensor found...) or "cal:"
 (answers to calibration commands). Commands sent to the board:
-"cal still", "cal spin", "cal zero", "cal ?", "cal clear".
+"cal still", "cal spin", "cal zero", "cal ?", "cal clear",
+"power ?", "power 60 friction" (estimated watts at 60 rpm, friction or magnetic).
 """
 import re
 import time
@@ -56,7 +57,7 @@ def clean(raw: str) -> str:
 def parse_line(raw: str, t: Optional[float] = None) -> Optional[Reading]:
     """A Reading for a data line, or None for anything else (status, cal, noise)."""
     line = clean(raw)
-    if not line or line.startswith(("status:", "cal:")):
+    if not line or line.startswith(("status:", "cal:", "power:")):
         return None
     m = LINE_RE.search(line)
     if not m:
@@ -66,5 +67,5 @@ def parse_line(raw: str, t: Optional[float] = None) -> Optional[Reading]:
 
 
 def is_message(raw: str) -> bool:
-    """True for the board's "status: ..." and "cal: ..." lines."""
-    return clean(raw).startswith(("status:", "cal:"))
+    """True for the board's "status: ...", "cal: ..." and "power: ..." lines."""
+    return clean(raw).startswith(("status:", "cal:", "power:"))

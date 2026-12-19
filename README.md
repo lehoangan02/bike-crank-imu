@@ -68,7 +68,7 @@ On macOS, Bluetooth only works from the built app or from the Terminal app, not 
 
 ## Notes
 
-- Training apps (MyWhoosh, Zwift…): the board also advertises the standard Bluetooth **Cycling Speed and Cadence** service, so it pairs as a **cadence sensor** named `CrankIMU`. One Bluetooth connection at a time: disconnect Crank Tester before pairing it in the app.
+- Training apps (MyWhoosh, Zwift…): the board also advertises the standard Bluetooth **Cycling Speed and Cadence** and **Cycling Power** services, so it pairs as a **cadence sensor** and a **power source** named `CrankIMU`. The watts are **estimated** from cadence (the sensor can't feel how hard you push): set them in Crank Tester ▸ Settings ▸ Device (watts at 60 RPM, friction or magnetic resistance), or send `power 60 friction`. Fine for riding alone; don't race other people on estimated watts. One Bluetooth connection at a time: disconnect Crank Tester before pairing it in the app.
 
 - This sensor reports chip ID `0x70` (an MPU6500 clone), so the code reads the gyro registers directly instead of using `adafruit_mpu6050`.
 - Hardware I2C was unreliable with this wiring, so the code uses software I2C (`bitbangio`) at 20 kHz.

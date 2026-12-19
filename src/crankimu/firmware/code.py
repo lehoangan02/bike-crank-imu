@@ -8,8 +8,9 @@
 #   searched for again. The code never stops and never needs a reset.
 # - safemode.py restarts the board after a power dip.
 #
-# Bluetooth: standard Cycling Speed and Cadence service (0x1816, crank data), so training
-# apps such as MyWhoosh and Zwift see it as a cadence sensor, plus Nordic UART for Crank Tester.
+# Bluetooth: standard Cycling Speed and Cadence (0x1816) and Cycling Power (0x1818, ESTIMATED
+# watts from cadence, see "power" below), so training apps such as MyWhoosh and Zwift see a
+# cadence sensor and a power source, plus Nordic UART for Crank Tester.
 # Output, over USB serial and Bluetooth UART (device name CrankIMU):
 #   "rpm,revs,phase"  10 times a second while the sensor works. rpm is negative when
 #                     pedalling backward (needs the "cal spin" step to know which way is forward).
@@ -22,6 +23,8 @@
 #   cal zero    hold the arm straight up: that position becomes phase 0
 #   cal ?       report what is calibrated
 #   cal clear   forget the calibration
+#   power 60 friction   estimated power: watts at 60 rpm, and the resistance kind
+#               (friction: power grows with rpm; magnetic: with rpm squared). "power ?" reports it
 # Calibration is kept in the board's flash (survives power off).
 # Sleep: after 60 s without pedalling the sensor goes into its low-power wake-on-motion
 # mode (accelerometer only) and the board light-sleeps. Turning the crank wakes it:
@@ -80,21 +83,88 @@ class CadenceService(Service):
                                     initial_value=(6,))  # right crank
 
 
+class PowerService(Service):
+    """Standard Bluetooth Cycling Power (0x1818) with ESTIMATED watts: this sensor can't
+    feel how hard you push. power = (watts at 60 rpm) x (cadence / 60) for a friction knob
+    (constant drag), or x (cadence / 60)^2 for magnetic resistance. Lets apps that need a
+    power source (MyWhoosh) move the rider."""
+    uuid = StandardUUID(0x1818)
+    # flags (0x20 = crank data), watts, cumulative crank revolutions, last crank event (1/1024 s)
+    measurement = StructCharacteristic("<HhHH", uuid=StandardUUID(0x2A63), properties=Characteristic.NOTIFY)
+    feature = StructCharacteristic("<I", uuid=StandardUUID(0x2A65), properties=Characteristic.READ,
+                                   initial_value=(0x08,))  # crank revolution data supported
+    location = StructCharacteristic("<B", uuid=StandardUUID(0x2A5D), properties=Characteristic.READ,
+                                    initial_value=(6,))  # right crank
+
+
 ble = BLERadio()
 ble.name = "CrankIMU"
 uart = UARTService()
 csc = CadenceService()
-adv = ProvideServicesAdvertisement(csc, uart)  # service list only: fits in 31 bytes
+cps = PowerService()
+adv = ProvideServicesAdvertisement(csc, cps, uart)  # service list only: fits in 31 bytes
 scan_response = Advertisement()
 scan_response.complete_name = "CrankIMU"  # the name goes in the scan response
 
 
+_ble_state = None
+
+
 def keep_advertising():
+    global _ble_state
     try:
         if not ble.connected and not ble.advertising:
             ble.start_advertising(adv, scan_response=scan_response)
+        state = "connected" if ble.connected else ("advertising" if ble.advertising else "off")
+    except Exception as e:
+        state = "error: %r" % e
+    if state != _ble_state:  # report changes only
+        _ble_state = state
+        send("status: bluetooth " + state)
+
+
+def send_power(watts, revs, event_ns):
+    if ble.connected:
+        try:
+            cps.measurement = (0x20, int(watts), revs & 0xFFFF, (event_ns * 1024 // 1_000_000_000) & 0xFFFF)
+        except Exception:
+            pass
+
+
+# Estimated power setting, kept in flash after the calibration.
+PWR_AT = 64  # nvm offset (calibration uses 0..39)
+PWR_MAGIC = b"PWR2"
+POWER_DEFAULT = (60.0, "friction")  # watts at 60 rpm, resistance kind
+KINDS = ("friction", "magnetic")
+
+
+def load_power():
+    try:
+        raw = bytes(microcontroller.nvm[PWR_AT:PWR_AT + 9])
+        if raw[0:4] == PWR_MAGIC:
+            w = struct.unpack("<f", raw[4:8])[0]
+            if 0 < w <= 2000 and raw[8] < len(KINDS):
+                return w, KINDS[raw[8]]
     except Exception:
         pass
+    return POWER_DEFAULT
+
+
+def save_power(w, kind):
+    try:
+        microcontroller.nvm[PWR_AT:PWR_AT + 9] = PWR_MAGIC + struct.pack("<fB", w, KINDS.index(kind))
+        return True
+    except Exception:
+        return False
+
+
+def estimate_watts(rpm, w60, kind):
+    c = max(rpm, 0.0) / 60.0  # pedalling backward gives no power
+    return min(2000.0, w60 * (c if kind == "friction" else c * c))
+
+
+def describe_power(w60, kind):
+    return "%.0f W at 60 rpm, %s" % (w60, kind)
 
 
 def send_cadence(revs, event_ns):
@@ -454,6 +524,8 @@ def main():
     revs = 0
     crank_event_ns = time.monotonic_ns()  # when the last full turn ended
     last_csc = 0.0
+    last_cps = 0.0
+    w60, pkind = load_power()
     rpm = 0.0
     job = None  # calibration step in progress
     active_at = time.monotonic()  # last time the crank turned or a command came in
@@ -471,7 +543,27 @@ def main():
 
         for c in cmds.poll():
             active_at = now
-            if c == "cal ?":
+            if c.startswith("power"):
+                # "power ?", "power 60", "power friction", "power 80 magnetic"
+                args = c[5:].split()
+                if not args or args == ["?"]:
+                    send("power: " + describe_power(w60, pkind))
+                else:
+                    try:
+                        w, k = w60, pkind
+                        for a in args:
+                            if a in KINDS:
+                                k = a
+                            else:
+                                w = float(a)
+                                if not 1 <= w <= 2000:
+                                    raise ValueError
+                        w60, pkind = w, k
+                        send("power: %s, %s" % (describe_power(w60, pkind),
+                                                "saved" if save_power(w60, pkind) else "not saved"))
+                    except ValueError:
+                        send("power: use 'power 60', 'power friction', 'power 80 magnetic' or 'power ?'")
+            elif c == "cal ?":
                 send("cal: " + cal.describe())
             elif c == "cal clear":
                 cal.clear()
@@ -487,7 +579,7 @@ def main():
                     job = start_job(kind, now)
                     send("cal: %s started" % kind)
             else:
-                send("cal: unknown command '%s'. Use cal still, cal spin, cal zero, cal ?, cal clear" % c)
+                send("cal: unknown command '%s'. Use cal still, cal spin, cal zero, cal ?, cal clear, power ?" % c)
 
         # No sensor: search every 2 s, power-cycle it every third try, blink fast.
         if sensor is None:
@@ -669,6 +761,9 @@ def main():
         if now - last_out >= 0.1:
             last_out = now
             send("{:.1f},{},{:.1f}".format(rpm, revs, phase))
+        if now - last_cps >= 0.5:
+            last_cps = now
+            send_power(estimate_watts(rpm, w60, pkind), revs, crank_event_ns)
         if now - last_csc >= 1.0:  # repeat once a second: apps read "no new turn" as stopping
             last_csc = now
             send_cadence(revs, crank_event_ns)

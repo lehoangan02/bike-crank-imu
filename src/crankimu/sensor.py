@@ -98,6 +98,13 @@ class Sensor:
             raise ValueError(f"step must be one of {CAL_STEPS + ('?', 'clear')}")
         self.send(f"cal {step}")
 
+    def set_power(self, watts_at_60=None, resistance=None):
+        """Set the board's estimated power: watts at 60 rpm, and "friction" or "magnetic"."""
+        parts = [str(watts_at_60)] if watts_at_60 is not None else []
+        if resistance is not None:
+            parts.append(resistance)
+        self.send("power " + (" ".join(parts) or "?"))
+
     # ---- callbacks from the source thread
     def _put(self, item):
         try:

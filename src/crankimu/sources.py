@@ -168,6 +168,7 @@ class DemoSource:
         self.on_line, self.on_status = on_line, on_status
         self.revs, self.angle, self.t0 = 0, 0.0, 0.0
         self.cal = {"still": False, "spin": False, "zero": False}
+        self.power = (60.0, "friction")
         self.spinning_until = 0.0
         self.stopping = False
         self.lock = threading.Lock()
@@ -215,7 +216,24 @@ class DemoSource:
     def send(self, text):
         c = text.strip().lower()
         mlog.info("sent %r", text)
-        if c == "cal ?":
+        if c.startswith("power"):
+            args = c[5:].split()
+            if not args or args == ["?"]:
+                self._reply("power: %.0f W at 60 rpm, %s" % self.power)
+                return
+            w, k = self.power
+            try:
+                for a in args:
+                    if a in ("friction", "magnetic"):
+                        k = a
+                    else:
+                        w = float(a)
+            except ValueError:
+                self._reply("power: use 'power 60', 'power friction', 'power 80 magnetic' or 'power ?'")
+                return
+            self.power = (w, k)
+            self._reply("power: %.0f W at 60 rpm, %s, saved" % self.power)
+        elif c == "cal ?":
             self._reply("cal: " + ", ".join(f"{k} {'done' if v else 'not done'}" for k, v in self.cal.items()))
         elif c == "cal clear":
             self.cal = dict.fromkeys(self.cal, False)
