@@ -8,6 +8,8 @@
 #   searched for again. The code never stops and never needs a reset.
 # - safemode.py restarts the board after a power dip.
 #
+# Bluetooth: standard Cycling Speed and Cadence service (0x1816, crank data), so training
+# apps such as MyWhoosh and Zwift see it as a cadence sensor, plus Nordic UART for Crank Tester.
 # Output, over USB serial and Bluetooth UART (device name CrankIMU):
 #   "rpm,revs,phase"  10 times a second while the sensor works. rpm is negative when
 #                     pedalling backward (needs the "cal spin" step to know which way is forward).
@@ -37,8 +39,12 @@ import digitalio
 import microcontroller
 import supervisor
 from adafruit_ble import BLERadio
+from adafruit_ble.advertising import Advertisement
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
+from adafruit_ble.characteristics import Characteristic, StructCharacteristic
+from adafruit_ble.services import Service
 from adafruit_ble.services.nordic import UARTService
+from adafruit_ble.uuid import StandardUUID
 
 # The board's VCC pin (which powers the sensor) is switched by a MOSFET on P0_13. High = on.
 vcc = digitalio.DigitalInOut(board.VCC_OFF)
@@ -62,18 +68,42 @@ INT_PIN = board.P0_22  # MPU INT -> nRF 022
 IDLE_SLEEP = 60  # seconds without pedalling before sleeping
 
 # ---------- Bluetooth: up first, always ----------
+class CadenceService(Service):
+    """Standard Bluetooth Cycling Speed and Cadence (0x1816), crank data only.
+    Training apps (MyWhoosh, Zwift, ...) find the sensor through this."""
+    uuid = StandardUUID(0x1816)
+    # flags (0x02 = crank data), cumulative crank revolutions, last crank event (1/1024 s)
+    measurement = StructCharacteristic("<BHH", uuid=StandardUUID(0x2A5B), properties=Characteristic.NOTIFY)
+    feature = StructCharacteristic("<H", uuid=StandardUUID(0x2A5C), properties=Characteristic.READ,
+                                   initial_value=struct.pack("<H", 0x0002))  # crank revolutions supported
+    location = StructCharacteristic("<B", uuid=StandardUUID(0x2A5D), properties=Characteristic.READ,
+                                    initial_value=struct.pack("<B", 6))  # right crank
+
+
 ble = BLERadio()
 ble.name = "CrankIMU"
 uart = UARTService()
-adv = ProvideServicesAdvertisement(uart)
+csc = CadenceService()
+adv = ProvideServicesAdvertisement(csc, uart)  # service list only: fits in 31 bytes
+scan_response = Advertisement()
+scan_response.complete_name = "CrankIMU"  # the name goes in the scan response
 
 
 def keep_advertising():
     try:
         if not ble.connected and not ble.advertising:
-            ble.start_advertising(adv)
+            ble.start_advertising(adv, scan_response=scan_response)
     except Exception:
         pass
+
+
+def send_cadence(revs, event_ns):
+    """Notify training apps: total forward crank turns and when the last one finished."""
+    if ble.connected:
+        try:
+            csc.measurement = (0x02, revs & 0xFFFF, (event_ns * 1024 // 1_000_000_000) & 0xFFFF)
+        except Exception:
+            pass
 
 
 def send(line):
@@ -422,6 +452,8 @@ def main():
     phase = total = 0.0  # phase 0..360; total = unwrapped angle, for counting turns
     max_turn = 0
     revs = 0
+    crank_event_ns = time.monotonic_ns()  # when the last full turn ended
+    last_csc = 0.0
     rpm = 0.0
     job = None  # calibration step in progress
     active_at = time.monotonic()  # last time the crank turned or a command came in
@@ -607,6 +639,11 @@ def main():
             revs += turn - max_turn
             max_turn = turn
             led.value = not led.value
+            # The turn ended a little before now: back off by the overshoot.
+            over = (total - turn * 360) / rate if rate > 1 else 0.0
+            crank_event_ns = time.monotonic_ns() - int(min(max(over, 0.0), dt) * 1e9)
+            send_cadence(revs, crank_event_ns)
+            last_csc = now
         elif turn < max_turn - 1:  # pedalled backwards a full turn: follow it down
             max_turn = turn + 1
 
@@ -632,6 +669,9 @@ def main():
         if now - last_out >= 0.1:
             last_out = now
             send("{:.1f},{},{:.1f}".format(rpm, revs, phase))
+        if now - last_csc >= 1.0:  # repeat once a second: apps read "no new turn" as stopping
+            last_csc = now
+            send_cadence(revs, crank_event_ns)
 
         if speed > 0 or job:
             active_at = now
