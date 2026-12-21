@@ -45,6 +45,12 @@ never run on the real board.
    when `cal spin` + `cal zero` are set. There is no continuous/online bias tracking,
    no temperature compensation, and no automatic axis/phase-zero learning from motion
    or gravity.
+7. Make device sleep/wake and reconnection work properly end to end. Firmware/device
+   already sleep after 60 s idle and wake on crank motion (INT -> 022, or poll within
+   ~2 s), but the app does not handle the board going away during sleep or auto-reconnect
+   / resume a clean session when pedalling wakes it (USB and Bluetooth). Implement sleep
+   detection and wake-up reconnection in the app, and confirm firmware sleep/wake behavior
+   on real hardware.
 
 ## Found while testing
 For about 0.3 s after waking, the MPU6500 clone's gyro reads wrong: up to 10 °/s. The
