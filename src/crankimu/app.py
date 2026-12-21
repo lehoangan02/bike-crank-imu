@@ -1025,8 +1025,9 @@ class Main(QMainWindow):
     }
 
     def _menus(self):
-        # One menu bar without a parent: macOS shows it for every window of the app.
-        self.mb = QMenuBar(None)
+        # macOS shows one native menu bar for the whole app; on Linux/Windows the
+        # menu bar must be attached to the window or it won't be visible.
+        self.mb = QMenuBar(None) if sys.platform == "darwin" else self.menuBar()
         self.where = {}
         for title, items in self.MENUS.items():
             m = self.mb.addMenu(title)

@@ -22,14 +22,26 @@ cranklink
 - **Access:** the repo is private, so pip uses your GitHub login.
 - **Setup:** on first launch, CrankLink's **Setup Assistant** walks through the rest. That covers wiring, putting CircuitPython on the board, installing the firmware, checking the sensor and calibrating.
 
-### Mac app (no Terminal window)
+### Desktop app (no terminal window)
+
+**macOS**
 
 ```bash
 make app        # builds dist/CrankLink.app
 make install    # same, then copies it to /Applications
 ```
 
-Or double-click **CrankLink.command**. It builds the app the first time (and after the code changes), opens it, and closes its own Terminal window. Other rules: `make test`, `make run`, `make clean`.
+Or double-click **CrankLink.command**. It builds the app the first time (and after the code changes), opens it, and closes its own Terminal window.
+
+**Ubuntu / Linux** (see [docs/build-linux.md](docs/build-linux.md) for the full guide)
+
+```bash
+sudo apt-get install -y python3 python3-venv python3-pip libxcb-cursor0 libxkbcommon-x11-0
+make app            # builds dist/CrankLink/CrankLink
+make install-linux  # installs to ~/.local/share/cranklink and ~/.local/bin/cranklink
+```
+
+Other rules: `make test`, `make run`, `make clean`, `make dist` (release tarball).
 
 ## Wiring
 
