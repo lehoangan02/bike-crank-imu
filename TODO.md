@@ -39,6 +39,12 @@ never run on the real board.
    - gravity correction gain (0.03 per sample, only below 30 °/s, lowered 2026-12-19)
    - accel magnitude window (0.7–1.3 g; this clone reads about 1.12 g at rest)
    - rate deadband (3 °/s)
+6. Add automatic drift/accuracy correction that works without manual recalibration.
+   Currently: gyro bias is only sampled once on connect (and only if no `cal still` is
+   stored, with no movement check), and the gravity-based phase correction only applies
+   when `cal spin` + `cal zero` are set. There is no continuous/online bias tracking,
+   no temperature compensation, and no automatic axis/phase-zero learning from motion
+   or gravity.
 
 ## Found while testing
 For about 0.3 s after waking, the MPU6500 clone's gyro reads wrong: up to 10 °/s. The
